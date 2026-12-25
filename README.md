@@ -1,8 +1,8 @@
-# SteamEM (`gbe_fork-plus`)
+# AnyEM (`gbe_fork-plus`)
 
 **Offline-capable LAN and private-VPN multiplayer runtime for Steamworks, Epic Online Services (EOS), PROS / Hydra5, and Xbox GDK PC titles.**
 
-SteamEM is an extended fork of [GBE Fork](https://github.com/Detanup01/gbe_fork) (built on the original [Goldberg Emulator](https://gitlab.com/Mr_Goldberg/goldberg_emulator)) engineered for zero-internet local networks and routed private VPNs (WireGuard, Tailscale, ZeroTier, Radmin VPN). Each player runs their own local installation of a game while SteamEM emulates platform authentication, ownership queries, friend/presence discovery, lobby and party signaling, NAT/STUN checks, and peer-to-peer session handshakes directly across your LAN or VPN.
+AnyEM is an extended fork of [GBE Fork](https://github.com/Detanup01/gbe_fork) (built on the original [Goldberg Emulator](https://gitlab.com/Mr_Goldberg/goldberg_emulator)) engineered for zero-internet local networks and routed private VPNs (WireGuard, Tailscale, ZeroTier, Radmin VPN). Each player runs their own local installation of a game while AnyEm emulates platform authentication, ownership queries, friend/presence discovery, lobby and party signaling, NAT/STUN checks, and peer-to-peer session handshakes directly across your LAN or VPN.
 
 [Capabilities](#capabilities) · [Architecture](#architecture) · [Ports & shared state](#ports--shared-state) · [Quick start: Steamworks](#quick-start-steamworks-games) · [Quick start: Epic / EOS & SnowRunner (PROS)](#quick-start-epic--eos--snowrunner-pros) · [Build from source](#build-from-source) · [Diagnostics & troubleshooting](#diagnostics--troubleshooting) · [راهنمای فارسی](READMEFA.md)
 
@@ -25,9 +25,9 @@ SteamEM is an extended fork of [GBE Fork](https://github.com/Detanup01/gbe_fork)
 
 ### 1. Steamworks Core & Direct-Unicast VPN Discovery (`dll/`, `overlay_experimental/`)
 
-Traditional LAN emulators rely on `255.255.255.255` or subnet UDP broadcasts, which routed L3 VPN tunnels frequently drop. SteamEM decouples peer discovery into two layers:
+Traditional LAN emulators rely on `255.255.255.255` or subnet UDP broadcasts, which routed L3 VPN tunnels frequently drop. AnyEM decouples peer discovery into two layers:
 
-1. **Direct Unicast Discovery (Default ON):** SteamEM reads target IPv4 endpoints from `%APPDATA%\SteamEM\custom_broadcasts.txt` (shared live between the desktop launchers and the in-game `Shift+Tab` overlay) and sends protobuf-encoded UDP announcements directly over the OS routing table. Peers respond with their `SteamID`, `AppID`, and dynamically bound TCP listen port.
+1. **Direct Unicast Discovery (Default ON):** AnyEM reads target IPv4 endpoints from `%APPDATA%\SteamEM\custom_broadcasts.txt` (shared live between the desktop launchers and the in-game `Shift+Tab` overlay) and sends protobuf-encoded UDP announcements directly over the OS routing table. Peers respond with their `SteamID`, `AppID`, and dynamically bound TCP listen port.
 2. **Automatic LAN Broadcast Discovery (Runtime Toggle):** Disabled at session start to keep VPN sessions deterministic and noise-free; can be toggled live inside the **Network** tab of the overlay without dropping established peer connections.
 3. **Lock-Free Overlay Snapshots & RTL Shaping:** `overlay_experimental/steam_overlay.cpp` renders from cached display state whenever game callbacks hold the global Steam mutex, preventing frame hitches. `overlay_experimental/overlay/persian_shaper.hpp` performs contextual Unicode Arabic/Persian joining and RTL layout mirroring while keeping IPv4 addresses and ports in standard LTR digit order.
 
