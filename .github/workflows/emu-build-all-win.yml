@@ -52,6 +52,9 @@ jobs:
             "tool_lobby_connect",
             "steamem_launcher",
             "epic_lan_launcher",
+            "eos_sdk_emu",
+            "pros_sdk_emu",
+            "xbox_gdk_runtime",
             "tool_generate_interfaces",
           ]
         arch: ["x64", "Win32"]
@@ -60,6 +63,8 @@ jobs:
         exclude:
           - prj: lib_steam_old
             arch: x64
+          - prj: pros_sdk_emu
+            arch: Win32
 
     steps:
       # clone branch

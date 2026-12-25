@@ -399,12 +399,20 @@ struct ips_test {
 
 static std::vector<struct ips_test> whitelist_ips;
 static std::set<uint32_t> discovery_peer_ips;
+static std::set<uint32_t> dynamic_peer_ips;
 static std::mutex whitelist_mtx;
 
 void set_discovery_peer_ips(std::set<uint32_t> ip_addresses)
 {
     const std::lock_guard lock(whitelist_mtx);
     discovery_peer_ips = std::move(ip_addresses);
+}
+
+void add_discovery_peer_ip(uint32_t ip_host)
+{
+    if (ip_host == 0) return;
+    const std::lock_guard lock(whitelist_mtx);
+    dynamic_peer_ips.insert(ip_host);
 }
 
 void add_whitelist_ip_range(uint32_t ip_from_host, uint32_t ip_to_host)
@@ -440,7 +448,7 @@ static bool is_whitelist_ip(unsigned char *ip)
     memcpy(&ip_temp, ip, sizeof(ip_temp));
     ip_temp = ntohl(ip_temp);
     std::lock_guard<std::mutex> lck(whitelist_mtx);
-    if (discovery_peer_ips.count(ip_temp)) return true;
+    if (discovery_peer_ips.count(ip_temp) || dynamic_peer_ips.count(ip_temp)) return true;
     for (const auto &i : whitelist_ips) {
         if (i.ip_from <= ip_temp && ip_temp <= i.ip_to) return true;
     }
@@ -774,6 +782,10 @@ void add_whitelist_ip_range(uint32_t ip_from_host, uint32_t ip_to_host)
 
 #if !defined(EMU_EXPERIMENTAL_BUILD) || !defined(__WINDOWS__)
 void set_discovery_peer_ips(std::set<uint32_t>)
+{
+}
+
+void add_discovery_peer_ip(uint32_t)
 {
 }
 #endif

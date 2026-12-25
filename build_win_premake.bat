@@ -61,14 +61,20 @@ set "BUILD_ARM64=0"
   )
 
   :: Rebuild cached overlay libraries once when upgrading from an older build.
+  if not exist "build\deps\win\vs2026\" (
+    1>&2 echo:third-party dependencies were not found; run "build_win_premake.bat --deps" first
+    goto :end_script_with_err
+  )
   set "OVERLAY_BUILD="
   set "OVERLAY_DIR=build\deps\win\vs2026\ingame_overlay"
   if not exist "!OVERLAY_DIR!\install64\steamem-dx11-lifetime.txt" set "OVERLAY_BUILD=!OVERLAY_BUILD! --64-build"
   if not exist "!OVERLAY_DIR!\install32\steamem-dx11-lifetime.txt" set "OVERLAY_BUILD=!OVERLAY_BUILD! --32-build"
   if "%BUILD_ARM64%" equ "1" if not exist "!OVERLAY_DIR!\installarm\steamem-dx11-lifetime.txt" set "OVERLAY_BUILD=!OVERLAY_BUILD! --arm-build"
   if defined OVERLAY_BUILD (
+    set "OVERLAY_EXT="
+    if not exist "!OVERLAY_DIR!\src\Windows\DX11Hook.cpp" set "OVERLAY_EXT=--ext-ingame_overlay"
     set "CMAKE_GENERATOR=Visual Studio 18 2026"
-    call "%PREMAKE_EXE%" --file="premake5-deps.lua" !OVERLAY_BUILD! --build-ingame_overlay --j=!MAX_THREADS! --os=windows vs2026 || (
+    call "%PREMAKE_EXE%" --file="premake5-deps.lua" !OVERLAY_BUILD! !OVERLAY_EXT! --build-ingame_overlay --j=!MAX_THREADS! --os=windows vs2026 || (
       goto :end_script_with_err
     )
   )
@@ -118,7 +124,7 @@ set "BUILD_ARM64=0"
   set "BUILD_TYPES=release debug"
   set "BUILD_PLATFORMS=x64 Win32"
   if "%BUILD_ARM64%" equ "1" set "BUILD_PLATFORMS=x64 Win32 ARM64"
-  set "BUILD_TARGETS=api_regular api_experimental steamem_launcher epic_lan_launcher steamclient_experimental_stub steamclient_experimental steamclient_experimental_loader steamclient_experimental_extra lib_game_overlay_renderer tool_lobby_connect tool_generate_interfaces"
+  set "BUILD_TARGETS=api_regular api_experimental steamem_launcher epic_lan_launcher eos_sdk_emu xbox_gdk_runtime steamclient_experimental_stub steamclient_experimental steamclient_experimental_loader steamclient_experimental_extra lib_game_overlay_renderer tool_lobby_connect tool_generate_interfaces"
 
   for %%A in (%BUILD_TYPES%) do (
     set "BUILD_TYPE=%%A"
@@ -128,6 +134,12 @@ set "BUILD_ARM64=0"
         set "BUILD_TARGET=%%C"
         echo. & echo:building !BUILD_TARGET! !BUILD_TYPE! !BUILD_PLATFORM!
         call "%MSBUILD_EXE%" /nologo -m:1 -p:CL_MPCount=%MAX_THREADS% -v:n /p:Configuration=!BUILD_TYPE!,Platform=!BUILD_PLATFORM! /target:!BUILD_TARGET! "%SLN_FILE%" || (
+          goto :end_script_with_err
+        )
+      )
+      if /i "!BUILD_PLATFORM!" equ "x64" (
+        echo. & echo:building pros_sdk_emu !BUILD_TYPE! x64
+        call "%MSBUILD_EXE%" /nologo -m:1 -p:CL_MPCount=%MAX_THREADS% -v:n /p:Configuration=!BUILD_TYPE!,Platform=x64 /target:pros_sdk_emu "%SLN_FILE%" || (
           goto :end_script_with_err
         )
       )

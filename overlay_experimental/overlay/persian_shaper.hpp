@@ -22,6 +22,7 @@ inline const GlyphMap* find_glyph(uint32_t cp) {
         {0x0626, 0xFE89, 0xFE8A, 0xFE8B, 0xFE8C, true},
         {0x0627, 0xFE8D, 0xFE8E, 0xFE8D, 0xFE8E, false},
         {0x0628, 0xFE8F, 0xFE90, 0xFE91, 0xFE92, true},
+        {0x0629, 0xFE93, 0xFE94, 0xFE93, 0xFE94, false},
         {0x067E, 0xFB56, 0xFB57, 0xFB58, 0xFB59, true},
         {0x062A, 0xFE95, 0xFE96, 0xFE97, 0xFE98, true},
         {0x062B, 0xFE99, 0xFE9A, 0xFE9B, 0xFE9C, true},
@@ -42,6 +43,7 @@ inline const GlyphMap* find_glyph(uint32_t cp) {
         {0x0638, 0xFEC5, 0xFEC6, 0xFEC7, 0xFEC8, true},
         {0x0639, 0xFEC9, 0xFECA, 0xFECB, 0xFECC, true},
         {0x063A, 0xFECD, 0xFECE, 0xFECF, 0xFED0, true},
+        {0x0640, 0x0640, 0x0640, 0x0640, 0x0640, true},
         {0x0641, 0xFED1, 0xFED2, 0xFED3, 0xFED4, true},
         {0x0642, 0xFED5, 0xFED6, 0xFED7, 0xFED8, true},
         {0x06A9, 0xFB8E, 0xFB8F, 0xFB90, 0xFB91, true},
@@ -52,6 +54,7 @@ inline const GlyphMap* find_glyph(uint32_t cp) {
         {0x0646, 0xFEE5, 0xFEE6, 0xFEE7, 0xFEE8, true},
         {0x0648, 0xFEED, 0xFEEE, 0xFEED, 0xFEEE, false},
         {0x0647, 0xFEE9, 0xFEEA, 0xFEEB, 0xFEEC, true},
+        {0x06C0, 0xFBA4, 0xFBA5, 0xFBA4, 0xFBA5, false},
         {0x06CC, 0xFBFC, 0xFBFD, 0xFBFE, 0xFBFF, true},
         {0x064A, 0xFEF1, 0xFEF2, 0xFEF3, 0xFEF4, true},
         {0x0649, 0xFEEF, 0xFEF0, 0xFEEF, 0xFEF0, false}
@@ -60,6 +63,10 @@ inline const GlyphMap* find_glyph(uint32_t cp) {
         if (g.base == cp) return &g;
     }
     return nullptr;
+}
+
+inline bool is_combining_mark(uint32_t cp) {
+    return (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670 || (cp >= 0x06D6 && cp <= 0x06ED);
 }
 
 inline std::vector<uint32_t> utf8_to_codepoints(const std::string& s) {
@@ -128,23 +135,44 @@ inline std::string shape_line(const std::string& text) {
     for (uint32_t cp : cps) if (is_rtl_char(cp)) { has_rtl = true; break; }
     if (!has_rtl) return text;
 
+    auto prev_base_glyph = [&](size_t idx) -> const GlyphMap* {
+        while (idx > 0) {
+            --idx;
+            if (!is_combining_mark(cps[idx])) return find_glyph(cps[idx]);
+        }
+        return nullptr;
+    };
+    auto next_base_index = [&](size_t idx) -> size_t {
+        size_t n = idx + 1;
+        while (n < cps.size() && is_combining_mark(cps[n])) ++n;
+        return n;
+    };
+
     std::vector<uint32_t> shaped;
+    shaped.reserve(cps.size());
     for (size_t i = 0; i < cps.size(); ++i) {
         const GlyphMap* curr = find_glyph(cps[i]);
         if (!curr) {
             if (cps[i] != 0x200C) shaped.push_back(cps[i]);
             continue;
         }
-        const GlyphMap* prev = (i > 0) ? find_glyph(cps[i - 1]) : nullptr;
-        const GlyphMap* next = (i + 1 < cps.size()) ? find_glyph(cps[i + 1]) : nullptr;
+        const GlyphMap* prev = prev_base_glyph(i);
+        const size_t next_idx = next_base_index(i);
+        const GlyphMap* next = (next_idx < cps.size()) ? find_glyph(cps[next_idx]) : nullptr;
 
         bool join_prev = prev && prev->connects_after && curr->base != 0x0621;
         bool join_next = curr->connects_after && next && next->base != 0x0621;
 
-        if (cps[i] == 0x0644 && i + 1 < cps.size() && (cps[i + 1] == 0x0627 || cps[i + 1] == 0x0622)) {
-            uint32_t la = (cps[i + 1] == 0x0622) ? (join_prev ? 0xFEF6 : 0xFEF5) : (join_prev ? 0xFEFC : 0xFEFB);
+        if (cps[i] == 0x0644 && next_idx < cps.size() &&
+            (cps[next_idx] == 0x0627 || cps[next_idx] == 0x0622 || cps[next_idx] == 0x0623 || cps[next_idx] == 0x0625)) {
+            uint32_t la = 0xFEFB;
+            if (cps[next_idx] == 0x0622) la = join_prev ? 0xFEF6 : 0xFEF5;
+            else if (cps[next_idx] == 0x0623) la = join_prev ? 0xFEF8 : 0xFEF7;
+            else if (cps[next_idx] == 0x0625) la = join_prev ? 0xFEFA : 0xFEF9;
+            else la = join_prev ? 0xFEFC : 0xFEFB;
             shaped.push_back(la);
-            ++i;
+            for (size_t m = i + 1; m < next_idx; ++m) shaped.push_back(cps[m]);
+            i = next_idx;
             continue;
         }
 
@@ -154,24 +182,47 @@ inline std::string shape_line(const std::string& text) {
         else shaped.push_back(curr->isolated);
     }
 
-    std::vector<uint32_t> visual(shaped.rbegin(), shaped.rend());
+    struct Cluster {
+        uint32_t base;
+        std::vector<uint32_t> marks;
+    };
+    std::vector<Cluster> visual;
+    visual.reserve(shaped.size());
+    for (uint32_t cp : shaped) {
+        if (is_combining_mark(cp) && !visual.empty()) {
+            visual.back().marks.push_back(cp);
+        } else {
+            visual.push_back({cp, {}});
+        }
+    }
+    std::reverse(visual.begin(), visual.end());
+
     for (auto begin = visual.begin(); begin != visual.end();) {
-        if (is_rtl_char(*begin)) {
+        if (is_rtl_char(begin->base)) {
             ++begin;
             continue;
         }
-        const auto end = std::find_if(begin, visual.end(), is_rtl_char);
-        const auto text_begin = std::find_if(begin, end, [](uint32_t cp) { return cp != ' '; });
+        const auto end = std::find_if(begin, visual.end(), [](const Cluster& c) { return is_rtl_char(c.base); });
+        const auto text_begin = std::find_if(begin, end, [](const Cluster& c) { return c.base != ' '; });
         auto text_end = end;
-        while (text_end != text_begin && text_end[-1] == ' ') --text_end;
-        if (std::any_of(text_begin, text_end, is_ltr_anchor)) {
+        while (text_end != text_begin && text_end[-1].base == ' ') --text_end;
+        if (std::any_of(text_begin, text_end, [](const Cluster& c) { return is_ltr_anchor(c.base); })) {
             std::reverse(text_begin, text_end);
         } else {
-            std::transform(text_begin, text_end, text_begin, mirror_bracket);
+            for (auto it = text_begin; it != text_end; ++it) {
+                it->base = mirror_bracket(it->base);
+            }
         }
         begin = end;
     }
-    return codepoints_to_utf8(visual);
+
+    std::vector<uint32_t> flat;
+    flat.reserve(shaped.size());
+    for (const auto& c : visual) {
+        flat.push_back(c.base);
+        for (uint32_t m : c.marks) flat.push_back(m);
+    }
+    return codepoints_to_utf8(flat);
 }
 
 inline std::string shape_for_overlay(const std::string& text) {

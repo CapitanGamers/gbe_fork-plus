@@ -247,7 +247,43 @@ static void reset_last_error()
 #endif
 }
 
-static int send_packet_to(sock_t sock, IP_PORT ip_port, char *data, unsigned long length)
+// Room key cipher
+static const std::string& get_network_room_key()
+{
+    static const std::string key = []() -> std::string {
+        const char *env = getenv("GSE_ROOM_KEY");
+        return env ? std::string(env) : std::string{};
+    }();
+    return key;
+}
+
+static void transform_packet_cipher(char *data, unsigned long length)
+{
+    const std::string &key = get_network_room_key();
+    if (key.empty() || !data || length == 0) return;
+    uint32_t state = 0x811C9DC5u;
+    for (char c : key) state = (state ^ static_cast<uint8_t>(c)) * 0x01000193u;
+    for (unsigned long i = 0; i < length; ++i) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        data[i] ^= static_cast<char>((state ^ static_cast<uint8_t>(key[i % key.size()])) & 0xFF);
+    }
+}
+
+static bool default_automatic_discovery()
+{
+    const auto env = get_env_variable("STEAMEM_AUTOMATIC_DISCOVERY");
+    if (env == "1") return true;
+    if (env == "0") return false;
+#if defined(EMU_OVERLAY)
+    return false;
+#else
+    return true;
+#endif
+}
+
+static int send_packet_to(sock_t sock, IP_PORT ip_port, const char *data, unsigned long length)
 {
     PRINT_DEBUG("send: %lu %hhu.%hhu.%hhu.%hhu:%hu", length, ((unsigned char *)&ip_port.ip)[0], ((unsigned char *)&ip_port.ip)[1], ((unsigned char *)&ip_port.ip)[2], ((unsigned char *)&ip_port.ip)[3], htons(ip_port.port));
     struct sockaddr_storage addr;
@@ -261,6 +297,12 @@ static int send_packet_to(sock_t sock, IP_PORT ip_port, char *data, unsigned lon
     addr4->sin_family = AF_INET;
     addr4->sin_addr.s_addr = ip_port.ip;
     addr4->sin_port = ip_port.port;
+
+    if (!get_network_room_key().empty() && data && length > 0) {
+        std::vector<char> encrypted(data, data + length);
+        transform_packet_cipher(encrypted.data(), length);
+        return sendto(sock, encrypted.data(), length, 0, (struct sockaddr *)&addr, addrsize);
+    }
 
     return sendto(sock, data, length, 0, (struct sockaddr *)&addr, addrsize);
 }
@@ -302,10 +344,13 @@ int Networking::receive_discovery_packet(IP_PORT &ip_port, char *data, unsigned 
         if (udp_receive_message(udp_socket, &message, &received, nullptr, nullptr) == SOCKET_ERROR) return -1;
         broadcast = (message.dwFlags & (MSG_BCAST | MSG_MCAST)) != 0;
         ip_port = {sender.sin_addr.s_addr, sender.sin_port};
+        if (received > 0) transform_packet_cipher(data, static_cast<unsigned long>(received));
         return static_cast<int>(received);
     }
 #endif
-    return receive_packet(udp_socket, &ip_port, data, capacity);
+    const int ret = receive_packet(udp_socket, &ip_port, data, capacity);
+    if (ret > 0) transform_packet_cipher(data, static_cast<unsigned long>(ret));
+    return ret;
 }
 
 static void send_broadcasts(sock_t sock, uint16 port, char *data, unsigned long length)
@@ -405,7 +450,8 @@ static void send_buffer_tcp(struct TCP_Socket &socket, Common_Message *msg)
     uint32 size = static_cast<uint32>(msg->ByteSizeLong()), old_size = static_cast<uint32>(socket.send_buffer.size());
     socket.send_buffer.resize(old_size + sizeof(uint32) + size);
     memcpy(&(socket.send_buffer[old_size]), &size, sizeof(size));
-    msg->SerializeToArray(&(socket.send_buffer[old_size + sizeof(uint32)]), size);
+    (void)msg->SerializeToArray(&(socket.send_buffer[old_size + sizeof(uint32)]), size);
+    transform_packet_cipher(&(socket.send_buffer[old_size + sizeof(uint32)]), size);
 
     send_tcp_pending(socket);
 }
@@ -428,6 +474,7 @@ static bool unbuffer_tcp(struct TCP_Socket &socket, Common_Message *msg)
         return false;
     }
 
+    transform_packet_cipher(&(socket.recv_buffer[sizeof(uint32)]), l);
     if (msg->ParseFromArray(&(socket.recv_buffer[sizeof(uint32)]), l)) {
         socket.recv_buffer.erase(socket.recv_buffer.begin(), socket.recv_buffer.begin() + sizeof(l) + l);
         return true;
@@ -649,16 +696,21 @@ struct Connection *Networking::new_connection(CSteamID search_id, uint32 appid)
     return &(connections[connections.size() - 1]);
 }
 
-bool Networking::handle_announce(Common_Message *msg, IP_PORT ip_port)
+bool Networking::handle_announce(Common_Message *msg, IP_PORT ip_port, bool from_broadcast)
 {
     const CSteamID source_id(msg->source_id());
     if (std::find(ids.begin(), ids.end(), source_id) != ids.end()) return false;
+
+    add_discovery_peer_ip(ntohl(ip_port.ip));
 
     Connection *conn = find_connection((uint64)msg->source_id(), msg->announce().appid());
     if (!conn || conn->appid != msg->announce().appid()) {
         conn = new_connection((uint64)msg->source_id(), msg->announce().appid());
         if (!conn) return false;
+        conn->discovered_via_broadcast = from_broadcast;
         PRINT_DEBUG("new connection created: user %llu, appid %u", (uint64)msg->source_id(), msg->announce().appid());
+    } else if (!from_broadcast) {
+        conn->discovered_via_broadcast = false;
     }
 
     PRINT_DEBUG("Handle Announce: %u, " "%" PRIu64 ", %u, %u", conn->appid, msg->source_id(), msg->announce().appid(), msg->announce().type());
@@ -671,49 +723,50 @@ bool Networking::handle_announce(Common_Message *msg, IP_PORT ip_port)
         add_id_connection(conn, (uint64) msg->announce().ids(i));
     }
 
+    const bool auto_disc = automatic_discovery.load();
     for (int i = 0; i < msg->announce().peers_size(); ++i) {
-        CSteamID search_id((uint64)msg->announce().peers(i).id());
+        const auto &peer_entry = msg->announce().peers(i);
+        CSteamID search_id((uint64)peer_entry.id());
         auto id_temp = std::find(ids.begin(), ids.end(), search_id);
         if (id_temp != ids.end()) {
-            own_ip = ntohl(msg->announce().peers(i).ip());
+            own_ip = ntohl(peer_entry.ip());
             continue;
         }
-        if (!automatic_discovery.load()) continue;
+        if (!auto_disc && (from_broadcast || peer_entry.appid() != this->appid)) continue;
 
-        Connection *conn = find_connection((uint64)msg->announce().peers(i).id(), msg->announce().peers(i).appid());
-        PRINT_DEBUG("%p %u %u " "%" PRIu64 "", conn, conn ? conn->appid : (uint32)0, msg->announce().peers(i).appid(), msg->announce().peers(i).id());
-        if (!conn || conn->appid != msg->announce().peers(i).appid()) {
+        Connection *peer_conn = find_connection((uint64)peer_entry.id(), peer_entry.appid());
+        PRINT_DEBUG("%p %u %u " "%" PRIu64 "", peer_conn, peer_conn ? peer_conn->appid : (uint32)0, peer_entry.appid(), peer_entry.id());
+        if ((!peer_conn || peer_conn->appid != peer_entry.appid() || !peer_conn->connected)
+            && peer_entry.ip() != 0 && peer_entry.udp_port() != 0) {
+            add_discovery_peer_ip(ntohl(peer_entry.ip()));
             Common_Message msg_ = create_announce(true);
-
             size_t size = msg_.ByteSizeLong();
-            char *buffer = new char[size];
-            msg_.SerializeToArray(buffer, static_cast<int>(size));
-            IP_PORT ipp;
-            ipp.ip = msg->announce().peers(i).ip();
-            ipp.port = htons(msg->announce().peers(i).udp_port());
-            send_packet_to(udp_socket, ipp, buffer, static_cast<unsigned long>(size));
-            delete[] buffer;
+            std::vector<char> buffer(size);
+            if (msg_.SerializeToArray(buffer.data(), static_cast<int>(size))) {
+                IP_PORT ipp{peer_entry.ip(), htons(peer_entry.udp_port())};
+                send_packet_to(udp_socket, ipp, buffer.data(), static_cast<unsigned long>(size));
+            }
         }
     }
 
     conn->last_received = std::chrono::high_resolution_clock::now();
 
     if (msg->announce().type() == Announce::PING) {
-        Common_Message msg = create_announce(false, conn);
-        size_t size = msg.ByteSizeLong(); 
-        char *buffer = new char[size];
-        msg.SerializeToArray(buffer, static_cast<int>(size));
-        send_packet_to(udp_socket, ip_port, buffer, static_cast<unsigned long>(size));
-        delete[] buffer;
+        Common_Message reply = create_announce(false, conn);
+        size_t size = reply.ByteSizeLong();
+        std::vector<char> buffer(size);
+        if (reply.SerializeToArray(buffer.data(), static_cast<int>(size))) {
+            send_packet_to(udp_socket, ip_port, buffer.data(), static_cast<unsigned long>(size));
+        }
 
         //send ping packet if not pinged
         if (!conn->udp_pinged) {
-            Common_Message msg = create_announce(true);
-            size_t size = msg.ByteSizeLong(); 
-            char *buffer = new char[size];
-            msg.SerializeToArray(buffer, static_cast<int>(size));
-            send_packet_to(udp_socket, ip_port, buffer, static_cast<unsigned long>(size));
-            delete[] buffer;
+            Common_Message ping_msg = create_announce(true);
+            size_t ping_size = ping_msg.ByteSizeLong();
+            std::vector<char> ping_buf(ping_size);
+            if (ping_msg.SerializeToArray(ping_buf.data(), static_cast<int>(ping_size))) {
+                send_packet_to(udp_socket, ip_port, ping_buf.data(), static_cast<unsigned long>(ping_size));
+            }
         }
     } else if (msg->announce().type() == Announce::PONG) {
         conn->udp_ip_port = ip_port;
@@ -746,7 +799,7 @@ bool Networking::handle_low_level_udp(Common_Message *msg, IP_PORT ip_port)
 
 Networking::Networking(CSteamID id, uint32 appid, uint16 port, std::set<IP_PORT> *custom_broadcasts, bool disable_sockets)
     : peer_file(steamem_peers::default_file()),
-      automatic_discovery(get_env_variable("STEAMEM_AUTOMATIC_DISCOVERY") == "1")
+      automatic_discovery(default_automatic_discovery())
 {
     tcp_port = udp_port = port;
     own_ip = 0x7F000001;
@@ -880,21 +933,31 @@ Common_Message Networking::create_announce(bool request, const Connection *recip
     } else {
         announce->set_type(Announce::PONG);
 
+        std::set<uint64> added_peer_ids;
         const auto add_endpoint = [&](const Connection &conn, const IP_PORT &endpoint) {
-            if (conn.ids.empty()) return;
+            if (conn.ids.empty() || endpoint.ip == 0 || endpoint.port == 0) return;
+            const uint64 peer_id = conn.ids.front().ConvertToUint64();
+            if (!added_peer_ids.insert(peer_id).second) return;
             Announce_Other_Peers *peer = announce->add_peers();
-            peer->set_id(conn.ids.front().ConvertToUint64());
+            peer->set_id(peer_id);
             peer->set_ip(endpoint.ip);
             peer->set_udp_port(ntohs(endpoint.port));
             peer->set_appid(conn.appid);
         };
+        if (recipient) {
+            add_endpoint(*recipient, recipient->udp_pinged ? recipient->udp_ip_port : recipient->announce_endpoint);
+        }
         if (automatic_discovery.load()) {
             for (const auto &conn : connections) {
                 if (conn.udp_pinged) add_endpoint(conn, conn.udp_ip_port);
             }
-        } else if (recipient) {
-            // Give a directly connected client its observed address without sharing a peer list.
-            add_endpoint(*recipient, recipient->announce_endpoint);
+        } else {
+            // Share connected same-game peers so 3+ player P2P meshes can form via the host.
+            for (const auto &conn : connections) {
+                if (conn.connected && !conn.discovered_via_broadcast && conn.appid == this->appid) {
+                    add_endpoint(conn, conn.udp_pinged ? conn.udp_ip_port : conn.announce_endpoint);
+                }
+            }
         }
     }
 
@@ -932,7 +995,7 @@ void Networking::send_announce_broadcasts()
     for (const auto &entry : peer_targets) peer_ips.insert(ntohl(entry.first.ip));
     set_discovery_peer_ips(std::move(peer_ips));
     for (auto &[endpoint, target] : peer_targets) {
-        if (!include_automatic && !target.editable) continue;
+        if (!include_automatic && !target.editable && !target.legacy) continue;
         const auto sent = send_packet_to(udp_socket, endpoint, buffer.data(), static_cast<unsigned long>(size));
         target.attempted = true;
         target.socket_error = sent < 0 ? get_last_error() : 0;
@@ -988,7 +1051,7 @@ void Networking::Run()
         if (msg.ParseFromArray(data, len)) {
             if (msg.source_id()) {
                 if (msg.has_announce()) {
-                    if (!broadcast || automatic_discovery.load()) handle_announce(&msg, ip_port);
+                    if (!broadcast || automatic_discovery.load()) handle_announce(&msg, ip_port, broadcast);
                 } else if (msg.has_low_level()) {
                     handle_low_level_udp(&msg, ip_port);
                 } else {
@@ -1494,18 +1557,35 @@ void Networking::update_peer_discovery()
 {
     const std::lock_guard lock(peer_mutex);
     manual_users.clear();
+    for (const auto &conn : connections) {
+        if (!conn.connected || conn.appid != appid) continue;
+        const bool targeted = std::any_of(peer_targets.cbegin(), peer_targets.cend(), [&](const auto &entry) {
+            return entry.first.ip == conn.announce_endpoint.ip || entry.first.ip == conn.tcp_ip_port.ip;
+        });
+        if (!conn.discovered_via_broadcast || targeted) {
+            for (auto id : conn.ids) {
+                if (id.BIndividualAccount()) manual_users.push_back(id);
+            }
+        }
+    }
     for (auto &[address, peer] : peer_targets) {
-        const auto found = std::find_if(connections.cbegin(), connections.cend(), [&](const Connection &conn) {
+        auto found = std::find_if(connections.cbegin(), connections.cend(), [&](const Connection &conn) {
             return conn.appid == appid && conn.announce_endpoint.ip == address.ip &&
                    conn.announce_endpoint.port == address.port;
         });
+        if (found == connections.cend()) {
+            const bool unique_ip_target = std::count_if(peer_targets.cbegin(), peer_targets.cend(), [&](const auto &entry) {
+                return entry.first.ip == address.ip;
+            }) == 1;
+            if (unique_ip_target) {
+                found = std::find_if(connections.cbegin(), connections.cend(), [&](const Connection &conn) {
+                    return conn.appid == appid &&
+                           (conn.announce_endpoint.ip == address.ip || conn.tcp_ip_port.ip == address.ip);
+                });
+            }
+        }
         if (found != connections.cend()) {
             peer.state = found->connected ? PeerDiscoveryState::Connected : PeerDiscoveryState::Discovered;
-            if (peer.editable && found->connected) {
-                for (auto id : found->ids) {
-                    if (id.BIndividualAccount()) manual_users.push_back(id);
-                }
-            }
         } else if (peer.socket_error) {
             peer.state = PeerDiscoveryState::SendFailed;
         } else {
@@ -1557,7 +1637,7 @@ PeerDiscoverySnapshot Networking::peer_discovery_snapshot() const
     snapshot.manual_users = manual_users;
     snapshot.peers.reserve(peer_targets.size());
     for (const auto &[address, peer] : peer_targets) {
-        if (!snapshot.automatic_discovery && !peer.editable) continue;
+        if (!snapshot.automatic_discovery && !peer.editable && !peer.legacy) continue;
         snapshot.peers.push_back({steamem_peers::format({ntohl(address.ip), ntohs(address.port)}),
                                   peer.state, peer.socket_error, peer.editable});
     }
@@ -1592,30 +1672,5 @@ std::vector<std::string> Networking::get_local_vpn_ips()
     }
 #endif
     return result;
-}
-
-// Room key cipher
-static std::string& get_network_room_key() {
-    static std::string key;
-    static bool initialized = false;
-    if (!initialized) {
-        const char* env = getenv("GSE_ROOM_KEY");
-        if (env) key = env;
-        initialized = true;
-    }
-    return key;
-}
-
-static void transform_packet_cipher(char *data, unsigned long length) {
-    const std::string& key = get_network_room_key();
-    if (key.empty() || !data || length == 0) return;
-    uint32_t state = 0x811C9DC5u;
-    for (char c : key) state = (state ^ static_cast<uint8_t>(c)) * 0x01000193u;
-    for (unsigned long i = 0; i < length; ++i) {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        data[i] ^= static_cast<char>((state ^ key[i % key.size()]) & 0xFF);
-    }
 }
 // ===================== END NETWORK FUNCTIONS =====================

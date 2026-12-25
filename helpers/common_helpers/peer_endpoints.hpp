@@ -117,21 +117,36 @@ class FileLock {
     bool acquired = false;
 
 public:
-    explicit FileLock(const std::filesystem::path &file)
+    explicit FileLock(const std::filesystem::path &file, bool exclusive = true)
     {
         auto path = file;
         path += ".lock";
 #ifdef _WIN32
         handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                              nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        OVERLAPPED range{};
         if (handle != INVALID_HANDLE_VALUE) {
-            acquired = LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-                                  0, 1, 0, &range) != FALSE;
+            const DWORD flags = (exclusive ? LOCKFILE_EXCLUSIVE_LOCK : 0) | LOCKFILE_FAIL_IMMEDIATELY;
+            for (int attempt = 0; attempt < 25; ++attempt) {
+                OVERLAPPED range{};
+                if (LockFileEx(handle, flags, 0, 1, 0, &range) != FALSE) {
+                    acquired = true;
+                    break;
+                }
+                if (attempt + 1 < 25) Sleep(2);
+            }
         }
 #else
         handle = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        if (handle >= 0) acquired = flock(handle, LOCK_EX | LOCK_NB) == 0;
+        if (handle >= 0) {
+            const int op = (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB;
+            for (int attempt = 0; attempt < 25; ++attempt) {
+                if (flock(handle, op) == 0) {
+                    acquired = true;
+                    break;
+                }
+                if (attempt + 1 < 25) usleep(2000);
+            }
+        }
 #endif
     }
 
@@ -312,7 +327,7 @@ inline bool read(const std::filesystem::path &file, std::vector<Endpoint> &out, 
         return true;
     }
 
-    detail::FileLock lock(file);
+    detail::FileLock lock(file, false);
     if (!lock) {
         error = "The SteamEM peer settings file is busy or inaccessible.";
         return false;

@@ -1,0 +1,179 @@
+#include "core/stub_completion.h"
+
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "eos_ecom_types.h"
+#include "common/eos_names.h"
+#include "core/callback_manager.h"
+#include "core/i_run_callback.h"
+#include "core/platform.h"
+#include "core/runtime.h"
+#include "core/tracer.h"
+
+namespace eosr {
+
+namespace {
+
+// The prefix every completion's EOS_*CallbackInfo shares.
+struct callback_info_head {
+    EOS_EResult ResultCode;
+    void* ClientData;
+};
+
+// One owner for every stubbed completion. It has no state to run and nothing in a payload to free:
+// a stub's payload is plain zeroed bytes, never a heap field we duplicated.
+class stub_owner : public i_run_callback {
+public:
+    bool cb_run_frame() { return false; }
+    bool run_callbacks(frame_result&) { return false; }
+    void free_callback(frame_result&) {}
+};
+
+stub_owner& owner() {
+    static stub_owner the_owner;
+    return the_owner;
+}
+
+// Stubs run through the live platform's async engine, so they deliver on its tick like anything else.
+// Before EOS_Platform_Create there is nowhere to queue, and a game cannot have a handle to call us
+// with anyway.
+callback_manager* engine() {
+    sdk_platform* platform = platform_current();
+    if (platform == 0 || !platform->is_created()) {
+        return 0;
+    }
+    return &platform->callbacks();
+}
+
+} // namespace
+
+void stub_complete_with_result(void* client_data, completion_delegate delegate, std::size_t info_size,
+                               EOS_EResult result_code) {
+    callback_manager* callbacks = engine();
+    if (callbacks == 0 || delegate == 0 || info_size < sizeof(callback_info_head)) {
+        return;
+    }
+    std::unique_ptr<frame_result> result(new frame_result());
+    void* payload = result->create_callback(0, info_size, delegate);
+    callback_info_head* head = static_cast<callback_info_head*>(payload);
+    head->ResultCode = result_code;
+    head->ClientData = client_data;
+    result->set_done(true);
+    callbacks->add_callback(&owner(), std::move(result));
+}
+
+void stub_complete(void* client_data, completion_delegate delegate, std::size_t info_size) {
+    stub_complete_with_result(client_data, delegate, info_size, EOS_EResult::EOS_NotImplemented);
+}
+
+namespace {
+struct ownership_payload_holder {
+    std::vector<std::string> ids;
+    std::vector<EOS_Ecom_ItemOwnership> items;
+};
+
+class ecom_ownership_owner : public i_run_callback {
+public:
+    bool cb_run_frame() { return false; }
+    bool run_callbacks(frame_result&) { return false; }
+    void free_callback(frame_result& fr) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        holders_.erase(&fr);
+    }
+    void attach(frame_result* fr, std::unique_ptr<ownership_payload_holder> holder) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        holders_[fr] = std::move(holder);
+    }
+private:
+    std::mutex mutex_;
+    std::map<frame_result*, std::unique_ptr<ownership_payload_holder> > holders_;
+};
+
+ecom_ownership_owner& ecom_owner() {
+    static ecom_ownership_owner instance;
+    return instance;
+}
+} // namespace
+
+void ecom_complete_query_ownership(EOS_EpicAccountId local_user_id, const char* const* catalog_ids,
+                                   uint32_t catalog_count, void* client_data, completion_delegate delegate) {
+    callback_manager* callbacks = engine();
+    if (callbacks == 0 || delegate == 0) {
+        return;
+    }
+    std::unique_ptr<ownership_payload_holder> holder(new ownership_payload_holder());
+    const uint32_t capped = (catalog_ids != 0 && catalog_count <= 4096) ? catalog_count : 0;
+    holder->ids.reserve(capped);
+    holder->items.reserve(capped);
+    for (uint32_t i = 0; i < capped; ++i) {
+        holder->ids.push_back(catalog_ids[i] ? catalog_ids[i] : "");
+    }
+    for (uint32_t i = 0; i < capped; ++i) {
+        EOS_Ecom_ItemOwnership item{};
+        item.ApiVersion = EOS_ECOM_ITEMOWNERSHIP_API_LATEST;
+        item.Id = holder->ids[i].c_str();
+        item.OwnershipStatus = EOS_EOwnershipStatus::EOS_OS_Owned;
+        holder->items.push_back(item);
+    }
+
+    std::unique_ptr<frame_result> result(new frame_result());
+    EOS_Ecom_QueryOwnershipCallbackInfo* info = static_cast<EOS_Ecom_QueryOwnershipCallbackInfo*>(
+        result->create_callback(0, sizeof(EOS_Ecom_QueryOwnershipCallbackInfo), delegate));
+    info->ResultCode = EOS_EResult::EOS_Success;
+    info->ClientData = client_data;
+    info->LocalUserId = local_user_id;
+    info->ItemOwnership = holder->items.empty() ? 0 : holder->items.data();
+    info->ItemOwnershipCount = static_cast<uint32_t>(holder->items.size());
+    result->set_done(true);
+    ecom_owner().attach(result.get(), std::move(holder));
+    callbacks->add_callback(&ecom_owner(), std::move(result));
+}
+
+EOS_NotificationId stub_add_notification(void* client_data, completion_delegate delegate,
+                                         std::size_t info_size, const char* event) {
+    callback_manager* callbacks = engine();
+    if (callbacks == 0 || delegate == 0) {
+        return EOS_INVALID_NOTIFICATIONID;
+    }
+    // The payload is left zeroed. A notification info does *not* share the completion prefix -- it
+    // begins with its own fields -- and this one never fires, so writing into it would be guessing at
+    // a layout for no reason.
+    (void)client_data;
+    std::unique_ptr<frame_result> result(new frame_result());
+    result->create_callback(0, info_size, delegate);
+    return callbacks->add_notification(&owner(), std::move(result), event);
+}
+
+void stub_remove_notification(EOS_NotificationId id) {
+    callback_manager* callbacks = engine();
+    if (callbacks != 0) {
+        callbacks->remove_notification(&owner(), id);
+    }
+}
+
+trace_return stub_not_implemented_return() {
+    const EOS_EResult result = EOS_EResult::EOS_NotImplemented;
+    return return_result(static_cast<i32>(result), result_name(result));
+}
+
+trace_return stub_notification_return(EOS_NotificationId id) {
+    callback_manager* callbacks = engine();
+    if (callbacks == 0 || id == EOS_INVALID_NOTIFICATIONID) {
+        return return_null_notification_id();
+    }
+    frame_result* result = callbacks->find_notification(&owner(), id);
+    if (result == 0 || result->notification_token().empty()) {
+        return return_null_notification_id();
+    }
+    tracer& trace = global_tracer();
+    if (!trace.enabled()) {
+        return return_null_notification_id();
+    }
+    return return_notification_id(trace.label(label_kind::notif, result->notification_token()));
+}
+
+} // namespace eosr

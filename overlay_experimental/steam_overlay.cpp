@@ -106,19 +106,27 @@ static const char* overlay_label(int language, const char* english, const char* 
 {
     if (language != PERSIAN_LANG_INDEX) return english;
 
-    static thread_local std::unordered_map<const char*, std::string> shaped_labels;
-    auto it = shaped_labels.find(persian);
+    static thread_local std::unordered_map<std::string, std::string> shaped_labels;
+    std::string key(persian ? persian : "");
+    auto it = shaped_labels.find(key);
     if (it == shaped_labels.end()) {
-        it = shaped_labels.emplace(persian, fa_shape(persian)).first;
+        auto shaped = fa_shape(key);
+        it = shaped_labels.emplace(std::move(key), std::move(shaped)).first;
     }
     return it->second.c_str();
 }
 
 template <typename T>
+static inline const char* tr_table(int lang, const T& table)
+{
+    const int safe_idx = (lang >= 0 && lang < TRANSLATION_NUMBER_OF_LANGUAGES) ? lang : 0;
+    return table[safe_idx];
+}
+
+template <typename T>
 static inline const char* tr_ui(int lang, const T& table, const char* fa_raw)
 {
-    const int safe_idx = (lang >= 0 && lang < PERSIAN_LANG_INDEX) ? lang : 0;
-    return overlay_label(lang, table[safe_idx], fa_raw);
+    return overlay_label(lang, tr_table(lang, table), fa_raw);
 }
 
 static void align_overlay_item_right(float width)
@@ -626,6 +634,7 @@ void Steam_Overlay::create_fonts()
     font_builder.AddRanges(persian_glyph_ranges);
 
     font_builder.BuildRanges(&ranges);
+    font_cfg.GlyphRanges = ranges.Data;
     std::string default_font = settings->overlay_appearance.font_override;
 #ifdef __WINDOWS__
     if (default_font.empty()) {
@@ -1060,23 +1069,31 @@ void Steam_Overlay::build_friend_window(Friend const& frd, friend_window_state& 
 
     ImGui::SetNextWindowBgAlpha(1.0f);
     // Window id is after the ###, the window title is the friend name
-    std::string friend_window_id = std::move("###" + std::to_string(state.id));
-    if (ImGui::Begin((state.window_title + friend_window_id).c_str(), &show)) {
+    const std::string live_title = (current_language == PERSIAN_LANG_INDEX)
+        ? fa_shape(frd.name() + " در حال بازی " + std::to_string(frd.appid()))
+        : (frd.name() + " " + tr_table(current_language, translationPlaying) + " " + std::to_string(frd.appid()));
+    std::string friend_window_id = "###" + std::to_string(state.id);
+    if (ImGui::Begin((live_title + friend_window_id).c_str(), &show)) {
         if (state.window_state & window_state_need_attention && ImGui::IsWindowFocused()) {
             state.window_state &= ~window_state_need_attention;
         }
 
         // Fill this with the chat box and maybe the invitation
         if (state.window_state & (window_state_lobby_invite | window_state_rich_invite)) {
-            ImGui::LabelText("##label", translationInvitedYouToJoinTheGame[current_language], frd.name().c_str(), frd.appid());
+            if (current_language == PERSIAN_LANG_INDEX) {
+                const std::string invite_msg = fa_shape(frd.name() + " شما را به بازی " + std::to_string(frd.appid()) + " دعوت کرده است");
+                ImGui::LabelText("##label", "%s", invite_msg.c_str());
+            } else {
+                ImGui::LabelText("##label", tr_table(current_language, translationInvitedYouToJoinTheGame), frd.name().c_str(), frd.appid());
+            }
             ImGui::SameLine();
-            if (ImGui::Button(translationAccept[current_language])) {
+            if (ImGui::Button(tr_ui(current_language, translationAccept, "پذیرفتن"))) {
                 state.window_state |= window_state_join;
                 this->has_friend_action.push(frd);
             }
 
             ImGui::SameLine();
-            if (ImGui::Button(translationRefuse[current_language])) {
+            if (ImGui::Button(tr_ui(current_language, translationRefuse, "رد کردن"))) {
                 state.window_state &= ~(window_state_lobby_invite | window_state_rich_invite);
             }
         }
@@ -1464,7 +1481,7 @@ void Steam_Overlay::build_notifications(float width, float height)
 
                 case notification_type::invite: {
                     ImGui::TextWrapped("%s", it->message.c_str());
-                    if (ImGui::Button(translationJoin[current_language])) {
+                    if (ImGui::Button(tr_ui(current_language, translationJoin, "پیوستن"))) {
                         it->frd->second.window_state |= window_state_join;
                         friend_actions_temp.push(it->frd->first);
                         // when we click "accept game invite" from someone else, we want to remove this notification immediately since it's no longer relevant
@@ -1654,7 +1671,7 @@ void Steam_Overlay::add_auto_accept_invite_notification()
     if (!Ready()) return;
 
     char tmp[TRANSLATION_BUFFER_SIZE]{};
-    snprintf(tmp, sizeof(tmp), "%s", translationAutoAcceptFriendInvite[current_language]);
+    snprintf(tmp, sizeof(tmp), "%s", tr_ui(current_language, translationAutoAcceptFriendInvite, "دعوت بازی به‌طور خودکار پذیرفته شد."));
 
     submit_notification(notification_type::auto_accept_invite, tmp);
     notify_sound_auto_accept_friend_invite();
@@ -1671,7 +1688,12 @@ void Steam_Overlay::add_invite_notification(std::pair<const Friend, friend_windo
     char tmp[TRANSLATION_BUFFER_SIZE]{};
     auto &first_friend = wnd_state.first;
     auto &name = first_friend.name();
-    snprintf(tmp, sizeof(tmp), translationInvitedYouToJoinTheGame[current_language], name.c_str(), (uint64)first_friend.appid());
+    if (current_language == PERSIAN_LANG_INDEX) {
+        const std::string msg = fa_shape(name + " شما را به بازی " + std::to_string((uint64)first_friend.appid()) + " دعوت کرده است");
+        snprintf(tmp, sizeof(tmp), "%s", msg.c_str());
+    } else {
+        snprintf(tmp, sizeof(tmp), tr_table(current_language, translationInvitedYouToJoinTheGame), name.c_str(), (uint64)first_friend.appid());
+    }
 
     submit_notification(notification_type::invite, tmp, &wnd_state);
 }
@@ -2478,7 +2500,7 @@ void Steam_Overlay::render_main_window()
                     static_cast<unsigned>(session / 60 % 60), static_cast<unsigned>(session % 60));
                 char duration[256]{};
                 snprintf(duration, sizeof(duration), is_fa ? "زمان کل %s  /  نشست فعلی %s"
-                    : translationTotalTimeText[current_language], total_text, session_text);
+                    : tr_table(current_language, translationTotalTimeText), total_text, session_text);
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 overlay_paragraph(duration, is_fa);
                 ImGui::PopStyleColor();
@@ -2638,7 +2660,7 @@ void Steam_Overlay::render_main_window()
                         if (is_fa) {
                             ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.3f, 1.0f), "%s %s", fa_shape("باز شده در تاریخ:").c_str(), buffer);
                         } else {
-                            ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.3f, 1.0f), translationAchievedOn[current_language], buffer);
+                            ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.3f, 1.0f), tr_table(current_language, translationAchievedOn), buffer);
                         }
                     } else {
                         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", tr_ui(current_language, translationNotAchieved, "قفل شده"));
@@ -2693,7 +2715,7 @@ void Steam_Overlay::render_main_window()
         else if (active_page == OverlayPage::Settings) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.4f, 0.85f, 1.0f, 1.0f));
             overlay_paragraph(is_fa ? "تنظیمات کلی شبیه‌ساز و زبان رابط کاربری"
-                : translationGlobalSettingsWindowDescription[current_language], is_fa);
+                : tr_table(current_language, translationGlobalSettingsWindowDescription), is_fa);
             ImGui::PopStyleColor();
             ImGui::Separator();
 
@@ -2725,7 +2747,7 @@ void Steam_Overlay::render_main_window()
             ImGui::Separator();
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             overlay_paragraph(is_fa ? "برای اعمال کامل تنظیمات بازی را دوباره باز کنید."
-                : translationRestartTheGameToApply[current_language], is_fa);
+                : tr_table(current_language, translationRestartTheGameToApply), is_fa);
             ImGui::PopStyleColor();
             if (overlay_button(tr_ui(current_language, translationSave, "ذخیره تنظیمات"), is_fa)) {
                 save_settings = true;
@@ -3059,7 +3081,9 @@ void Steam_Overlay::FriendConnect(Friend _friend)
     int id = find_free_friend_id(friends);
     if (id != 0) {
         auto& item = friends[_friend];
-        item.window_title = std::move(_friend.name() + " " + translationPlaying[current_language] + " " + std::to_string(_friend.appid()));
+        item.window_title = (current_language == PERSIAN_LANG_INDEX)
+            ? fa_shape(_friend.name() + " در حال بازی " + std::to_string(_friend.appid()))
+            : (_friend.name() + " " + tr_table(current_language, translationPlaying) + " " + std::to_string(_friend.appid()));
         item.window_state = window_state_none;
         item.id = id;
         memset(item.chat_input, 0, max_chat_len);
@@ -3402,7 +3426,10 @@ void Steam_Overlay::process_captured_screenshots()
 
         if (local_storage->save_screenshot(filename, item.pixels_rgb.data(), item.width, item.height, 4)) {
             PRINT_DEBUG("Screenshot saved: %s", filename.c_str());
-            submit_notification(notification_type::screenshot, translationScreenshotSaved[current_language] + filename);
+            const std::string saved_msg = (current_language == PERSIAN_LANG_INDEX)
+                ? fa_shape("تصویر ذخیره شد: " + filename)
+                : (std::string(tr_table(current_language, translationScreenshotSaved)) + filename);
+            submit_notification(notification_type::screenshot, saved_msg);
         } else {
             PRINT_DEBUG("Failed to save screenshot!");
         }
@@ -3500,7 +3527,8 @@ void Steam_Overlay::render_gallery_window()
     ImGui::SetNextWindowSizeConstraints(ImVec2(400, 300), ImVec2(8192, 8192));
     ImGui::SetNextWindowSize(ImVec2(700, 500), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(1.0f);
-    if (ImGui::Begin(translationScreenshots[current_language], &show_screenshots_window)) {
+    const std::string gallery_title = std::string(tr_ui(current_language, translationScreenshots, "تصاویر بازی")) + "###ScreenshotsGalleryWnd";
+    if (ImGui::Begin(gallery_title.c_str(), &show_screenshots_window)) {
         // Delete/Unpin toolbar
         bool has_selection = false;
         for (auto& item : screenshot_items) {
@@ -3508,14 +3536,14 @@ void Steam_Overlay::render_gallery_window()
         }
 
         if (!pinned_screenshots.empty()) {
-            if (ImGui::Button(translationUnpinAll[current_language])) {
+            if (ImGui::Button(tr_ui(current_language, translationUnpinAll, "برداشتن همه پین‌ها"))) {
                 unpin_all_screenshots();
             }
             ImGui::SameLine();
         }
 
         if (has_selection) {
-            if (ImGui::Button(translationDeleteSelected[current_language])) {
+            if (ImGui::Button(tr_ui(current_language, translationDeleteSelected, "حذف موارد انتخابی"))) {
                 delete_all_selected = true;
                 show_delete_confirmation = true;
                 delete_confirm_open_active = true;
@@ -3524,7 +3552,7 @@ void Steam_Overlay::render_gallery_window()
         }
 
         if (!screenshot_items.empty()) {
-            if (ImGui::Button(translationOpenFolder[current_language])) {
+            if (ImGui::Button(tr_ui(current_language, translationOpenFolder, "باز کردن پوشه"))) {
                 std::string path = local_storage->get_path(Local_Storage::screenshots_folder);
 #ifdef __WINDOWS__
                 auto wpath = common_helpers::to_wstr(path);
@@ -3545,7 +3573,7 @@ void Steam_Overlay::render_gallery_window()
             if (!screenshots_loaded)
                 refresh_screenshots_list();
             if (screenshot_items.empty()) {
-                ImGui::TextDisabled(translationNoScreenshotsYet[current_language]);
+                ImGui::TextDisabled("%s", tr_ui(current_language, translationNoScreenshotsYet, "هنوز تصویری ثبت نشده است."));
             }
         }
 
@@ -3603,7 +3631,7 @@ void Steam_Overlay::render_gallery_window()
 
                 // Right-click context menu
                 if (ImGui::BeginPopupContextItem("##screenshot_ctx")) {
-                    if (ImGui::Selectable(translationPin[current_language])) {
+                    if (ImGui::Selectable(tr_ui(current_language, translationPin, "سنجاق کردن"))) {
                         PinnedScreenshot pin;
                         pin.id = next_pin_id++;
                         pin.path = item.full_path;
@@ -3630,7 +3658,7 @@ void Steam_Overlay::render_gallery_window()
                         pin.focus_requested = true;
                         pinned_screenshots.push_back(std::move(pin));
                     }
-                    if (ImGui::Selectable(translationDelete[current_language])) {
+                    if (ImGui::Selectable(tr_ui(current_language, translationDelete, "حذف"))) {
                         single_delete_path = item.full_path;
                         delete_all_selected = false;
                         show_delete_confirmation = true;
@@ -3661,10 +3689,11 @@ void Steam_Overlay::render_gallery_window()
         }
 
         // -- Preview popup --
+        const std::string preview_popup_id = std::string(tr_ui(current_language, translationScreenshotPreview, "پیش‌نمایش تصویر")) + "###ScreenshotPreviewModal";
         if (!preview_screenshot_path.empty() || preview_open_active) {
             // Open the popup on the first frame only (not while navigating via Prev/Next)
             if (!preview_screenshot_path.empty() && !preview_open_active) {
-                ImGui::OpenPopup(translationScreenshotPreview[current_language]);
+                ImGui::OpenPopup(preview_popup_id.c_str());
                 preview_open_active = true;
 
                 // Find the index for Prev/Next navigation
@@ -3692,7 +3721,7 @@ void Steam_Overlay::render_gallery_window()
                 preview_flags |= ImGuiWindowFlags_NoMove;
             }
             bool preview_modal_open = true;
-            if (ImGui::BeginPopupModal(translationScreenshotPreview[current_language], &preview_modal_open, preview_flags)) {
+            if (ImGui::BeginPopupModal(preview_popup_id.c_str(), &preview_modal_open, preview_flags)) {
                 // Navigate to a different screenshot
                 // (path changed via Prev/Next → unload current texture so it reloads next frame)
                 if (preview_texture && preview_index >= 0 && preview_index < (int)screenshot_items.size() &&
@@ -3838,7 +3867,7 @@ void Steam_Overlay::render_gallery_window()
                         ImGui::BeginGroup();
 
                         // Prev — always visible, wraps to last
-                        if (ImGui::Button(translationPrev[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationPrev, "< قبلی"))) {
                             if (preview_index <= 0)
                                 preview_index = (int)screenshot_items.size() - 1;
                             else
@@ -3849,7 +3878,7 @@ void Steam_Overlay::render_gallery_window()
                         ImGui::Text("|");
                         ImGui::SameLine();
 
-                        if (ImGui::Button(translationPin[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationPin, "سنجاق کردن"))) {
                             PinnedScreenshot pin;
                             pin.id = next_pin_id++;
                             pin.path = screenshot_items[preview_index].full_path;
@@ -3891,13 +3920,13 @@ void Steam_Overlay::render_gallery_window()
                         }
                         ImGui::SameLine();
 
-                        if (ImGui::Button(translationCrop[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationCrop, "برش"))) {
                             preview_crop_rect_prev = preview_crop_rect;
                             preview_crop_mode = true;
                         }
                         ImGui::SameLine();
 
-                        if (!preview_delete_pending && ImGui::Button(translationDelete[current_language])) {
+                        if (!preview_delete_pending && ImGui::Button(tr_ui(current_language, translationDelete, "حذف"))) {
                             preview_delete_pending = true;
                         }
                         ImGui::SameLine();
@@ -3906,7 +3935,7 @@ void Steam_Overlay::render_gallery_window()
                         ImGui::SameLine();
 
                         // Next — always visible, wraps to first
-                        if (ImGui::Button(translationNext[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationNext, "بعدی >"))) {
                             if (preview_index >= (int)screenshot_items.size() - 1)
                                 preview_index = 0;
                             else
@@ -3919,9 +3948,9 @@ void Steam_Overlay::render_gallery_window()
                     // Inline delete confirmation (avoids stacking modals which closes the preview)
                     if (preview_delete_pending) {
                         ImGui::Separator();
-                        ImGui::Text(translationDeleteThisScreenshot[current_language]);
+                        ImGui::Text("%s", tr_ui(current_language, translationDeleteThisScreenshot, "این تصویر حذف شود؟"));
                         ImGui::SameLine();
-                        if (ImGui::Button(translationYes[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationYes, "بله"))) {
                             preview_delete_pending = false;
                             // Perform the delete inline
                             auto& del_item = screenshot_items[preview_index];
@@ -3972,7 +4001,7 @@ void Steam_Overlay::render_gallery_window()
                             }
                         }
                         ImGui::SameLine();
-                        if (ImGui::Button(translationNo[current_language])) {
+                        if (ImGui::Button(tr_ui(current_language, translationNo, "خیر"))) {
                             preview_delete_pending = false;
                         }
                     }
@@ -3982,7 +4011,7 @@ void Steam_Overlay::render_gallery_window()
             } else {
                 // BeginPopupModal returned false. Only clear state if the popup is
                 // truly closed (X/Escape), not just covered by another window like a new pin.
-                if (preview_open_active && !ImGui::IsPopupOpen(translationScreenshotPreview[current_language])) {
+                if (preview_open_active && !ImGui::IsPopupOpen(preview_popup_id.c_str())) {
                     clear_preview_state();
                 }
             }
@@ -3993,20 +4022,21 @@ void Steam_Overlay::render_gallery_window()
         }
 
         // -- Delete confirmation modal --
+        const std::string confirm_delete_id = std::string(tr_ui(current_language, translationConfirmDelete, "تأیید حذف")) + "###ConfirmDeleteModal";
         if (show_delete_confirmation || delete_confirm_open_active) {
             if (show_delete_confirmation) {
-                ImGui::OpenPopup(translationConfirmDelete[current_language]);
+                ImGui::OpenPopup(confirm_delete_id.c_str());
                 delete_confirm_open_active = true;
                 show_delete_confirmation = false; // consumed - the active flag carries the state
             }
-            if (ImGui::BeginPopupModal(translationConfirmDelete[current_language], nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ImGui::BeginPopupModal(confirm_delete_id.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                 if (delete_all_selected) {
-                    ImGui::Text(translationDeleteAllScelectedScreenshots[current_language]);
+                    ImGui::Text("%s", tr_ui(current_language, translationDeleteAllScelectedScreenshots, "همه تصاویر انتخاب‌شده حذف شوند؟"));
                 } else {
-                    ImGui::Text(translationDeleteThisScreenshot[current_language]);
+                    ImGui::Text("%s", tr_ui(current_language, translationDeleteThisScreenshot, "این تصویر حذف شود؟"));
                 }
                 ImGui::Separator();
-                if (ImGui::Button(translationYes[current_language])) {
+                if (ImGui::Button(tr_ui(current_language, translationYes, "بله"))) {
                     if (delete_all_selected) {
                         // Delete all selected
                         for (auto& item : screenshot_items) {
@@ -4069,7 +4099,7 @@ void Steam_Overlay::render_gallery_window()
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::SameLine();
-                if (ImGui::Button(translationNo[current_language])) {
+                if (ImGui::Button(tr_ui(current_language, translationNo, "خیر"))) {
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -4247,8 +4277,10 @@ Steam_Overlay::CropAction Steam_Overlay::render_crop_editor(
     //    (via the draw list) so the buttons render on top of it.
     const float tb_fp_x = 6.0f, tb_fp_y = 4.0f;
     const float tb_gap = ImGui::GetStyle().ItemSpacing.x;
-    const ImVec2 confirm_sz = ImGui::CalcTextSize(translationConfirm[current_language]);
-    const ImVec2 cancel_sz  = ImGui::CalcTextSize(translationCancel[current_language]);
+    const char* confirm_lbl = tr_ui(current_language, translationConfirm, "تأیید");
+    const char* cancel_lbl  = tr_ui(current_language, translationCancel, "لغو");
+    const ImVec2 confirm_sz = ImGui::CalcTextSize(confirm_lbl);
+    const ImVec2 cancel_sz  = ImGui::CalcTextSize(cancel_lbl);
     const float tb_w = (confirm_sz.x + tb_fp_x * 2) + tb_gap
                      + (cancel_sz.x  + tb_fp_x * 2);
     const float tb_h = std::max(confirm_sz.y, cancel_sz.y) + tb_fp_y * 2;
@@ -4267,11 +4299,11 @@ Steam_Overlay::CropAction Steam_Overlay::render_crop_editor(
     ImGui::PushStyleColor(ImGuiCol_Text,          ImVec4(1, 1, 1, 1));
 
     CropAction action = CropAction::Active;
-    if (ImGui::Button(translationConfirm[current_language])) {
+    if (ImGui::Button(confirm_lbl)) {
         action = CropAction::Confirm;
     }
     ImGui::SameLine();
-    if (ImGui::Button(translationCancel[current_language])) {
+    if (ImGui::Button(cancel_lbl)) {
         action = CropAction::Cancel;
     }
 
@@ -4445,9 +4477,15 @@ void Steam_Overlay::render_pinned_screenshot()
         if (!pin.texture || pin.texture->GetResourceId() == 0)
             continue;
 
-        char wnd_id[64];
-        snprintf(wnd_id, sizeof(wnd_id), translationPinnedScreenshots[current_language],
-                 (unsigned long long)pin.id);
+        char wnd_id[128];
+        if (current_language == PERSIAN_LANG_INDEX) {
+            snprintf(wnd_id, sizeof(wnd_id), "%s###pinned_ss_%llu",
+                     overlay_label(current_language, "Pinned Screenshot", "تصویر سنجاق‌شده"),
+                     (unsigned long long)pin.id);
+        } else {
+            snprintf(wnd_id, sizeof(wnd_id), tr_table(current_language, translationPinnedScreenshots),
+                     (unsigned long long)pin.id);
+        }
 
         // Position (deferred until first manual move)
         bool first_frame = !pin.pos_set;
@@ -4621,9 +4659,9 @@ void Steam_Overlay::render_pinned_screenshot()
                 }
             } else if (show_overlay) {
                 ImGui::Separator();
-                ImGui::SliderFloat(translationOpacity[current_language], &pin.opacity, 0.1f, 1.0f, "%.2f");
+                ImGui::SliderFloat(tr_ui(current_language, translationOpacity, "شفافیت"), &pin.opacity, 0.1f, 1.0f, "%.2f");
                 ImGui::SameLine();
-                if (ImGui::Button(translationCrop[current_language])) {
+                if (ImGui::Button(tr_ui(current_language, translationCrop, "برش"))) {
                     pin.crop_rect_prev = pin.crop_rect;
                     pin.crop_mode = true;
                 }

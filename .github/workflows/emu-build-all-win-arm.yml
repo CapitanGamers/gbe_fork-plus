@@ -50,6 +50,7 @@ jobs:
             "tool_lobby_connect",
             "steamem_launcher",
             "epic_lan_launcher",
+            "xbox_gdk_runtime",
             "tool_generate_interfaces",
           ]
         arch: ["arm64"]

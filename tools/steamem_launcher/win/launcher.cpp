@@ -58,6 +58,47 @@ struct ReleaseCom {
     void operator()(IUnknown *object) const noexcept { object->Release(); }
 };
 
+void enable_high_dpi_awareness()
+{
+    if (const HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using SetDpiCtxFn = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+        if (const auto set_ctx = reinterpret_cast<SetDpiCtxFn>(
+                reinterpret_cast<void *>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")))) {
+            if (set_ctx(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return;
+        }
+    }
+    SetProcessDPIAware();
+}
+
+UINT query_system_dpi()
+{
+    if (const HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using GetSysDpiFn = UINT(WINAPI *)();
+        if (const auto get_dpi = reinterpret_cast<GetSysDpiFn>(
+                reinterpret_cast<void *>(GetProcAddress(user32, "GetDpiForSystem")))) {
+            const UINT dpi = get_dpi();
+            if (dpi > 0) return dpi;
+        }
+    }
+    const HDC dc = GetDC(nullptr);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return dpi > 0 ? static_cast<UINT>(dpi) : 96u;
+}
+
+UINT query_window_dpi(HWND hwnd)
+{
+    if (const HMODULE user32 = GetModuleHandleW(L"user32.dll")) {
+        using GetWndDpiFn = UINT(WINAPI *)(HWND);
+        if (const auto get_dpi = reinterpret_cast<GetWndDpiFn>(
+                reinterpret_cast<void *>(GetProcAddress(user32, "GetDpiForWindow")))) {
+            const UINT dpi = get_dpi(hwnd);
+            if (dpi > 0) return dpi;
+        }
+    }
+    return query_system_dpi();
+}
+
 template <class Work>
 auto run_in_background(Work work)
 {
@@ -208,7 +249,7 @@ void App::create(Control id, const wchar_t *class_name, const wchar_t *text, DWO
 
 void App::create_window()
 {
-    dpi = GetDpiForWindow(window);
+    dpi = query_window_dpi(window);
     panel_brush = CreateSolidBrush(panel);
     input_brush = CreateSolidBrush(input_bg);
     background_brush = CreateSolidBrush(background);
@@ -234,18 +275,18 @@ void App::create_window()
     create(Launch, L"BUTTON", L"Launch game", button);
     EnableWindow(control(Launch), FALSE);
 
-    create(PeerLabel, L"STATIC", epic_lan ? L"Server IPv4 address" : L"Friend's IPv4 address", label);
+    create(PeerLabel, L"STATIC", epic_lan ? L"Peer / Server IPv4 address" : L"Friend's IPv4 address", label);
     create(PeerEdit, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE);
     SendMessageW(control(PeerEdit), EM_SETLIMITTEXT, 48, 0);
-    create(PortLabel, L"STATIC", epic_lan ? L"Server port" : L"Port (47584)", label);
+    create(PortLabel, L"STATIC", epic_lan ? L"Port (55789)" : L"Port (47584)", label);
     create(PortEdit, L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE);
     SendMessageW(control(PortEdit), EM_SETLIMITTEXT, 12, 0);
-    create(AddPeer, L"BUTTON", epic_lan ? L"Add server" : L"Add peer", button);
+    create(AddPeer, L"BUTTON", epic_lan ? L"Add peer" : L"Add peer", button);
     create(PeerList, L"LISTBOX", L"", listbox, WS_EX_CLIENTEDGE);
     create(RemovePeer, L"BUTTON", L"Remove selected", button);
     create(PeerHelp, L"STATIC", epic_lan ?
-        L"Select a server here, then use {endpoint} in a launch argument supported by the game. For games with an in-game LAN browser, join there." :
-        L"Saved addresses are shared with the in-game overlay. Open the overlay to check discovery and lobby status.", label);
+        L"Saved LAN/VPN peer addresses are shared with EOS P2P, PROS/Hydra5, and SteamEM automatically." :
+        L"Saved addresses are shared with the in-game overlay, EOS P2P, and PROS/Hydra5.", label);
     EnableWindow(control(RemovePeer), FALSE);
 
     create(ActivityList, L"LISTBOX", L"", listbox | WS_HSCROLL, WS_EX_CLIENTEDGE);
@@ -641,11 +682,9 @@ void App::edit_peers(bool remove)
             status(L"Enter the IPv4 address and port in their separate fields.", true);
             return;
         }
-        if (epic_lan && port.find_first_not_of(L" \t") == std::wstring::npos) {
-            status(L"Enter the port used by the game server.", true);
-            return;
-        }
-        const auto input = port.find_first_not_of(L" \t") == std::wstring::npos ? ip : ip + L":" + port;
+        const bool has_port = port.find_first_not_of(L" \t") != std::wstring::npos;
+        const std::wstring effective_port = has_port ? port : (epic_lan ? L"55789" : L"");
+        const auto input = effective_port.empty() ? ip : ip + L":" + effective_port;
         std::string endpoint_text;
         endpoint_text.reserve(input.size());
         for (auto ch : input) {
@@ -664,6 +703,22 @@ void App::edit_peers(bool remove)
     if (!saved) {
         status(L"Could not update peer addresses. " + wide_text(reason), true);
         return;
+    }
+    // Sync peer IP across SteamEM (custom_broadcasts.txt), EOS (eos_peers.txt), and EpicLAN (epic_lan_endpoints.txt)
+    if (!peer_file.empty()) {
+        std::string sync_reason;
+        const fs::path dir = peer_file.parent_path();
+        peers::Endpoint steam_ep{endpoint.address, 47584};
+        peers::Endpoint eos_ep{endpoint.address, 55789};
+        if (remove) {
+            peers::remove(dir / L"custom_broadcasts.txt", steam_ep, sync_reason);
+            peers::remove(dir / L"eos_peers.txt", eos_ep, sync_reason);
+            peers::remove(dir / L"epic_lan_endpoints.txt", eos_ep, sync_reason);
+        } else {
+            peers::add(dir / L"custom_broadcasts.txt", steam_ep, sync_reason);
+            peers::add(dir / L"eos_peers.txt", eos_ep, sync_reason);
+            if (!epic_lan) peers::add(dir / L"epic_lan_endpoints.txt", eos_ep, sync_reason);
+        }
     }
     if (!remove) {
         SetWindowTextW(control(PeerEdit), L"");
@@ -769,7 +824,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    enable_high_dpi_awareness();
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     WNDCLASSW window_class{};
     window_class.lpfnWndProc = window_proc;
@@ -780,7 +835,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     RegisterClassW(&window_class);
 
     App app;
-    const UINT dpi = GetDpiForSystem();
+    const UINT dpi = query_system_dpi();
     const auto window = CreateWindowExW(0, window_class.lpszClassName, app_title, WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1120, dpi, 96), MulDiv(740, dpi, 96), nullptr, nullptr, instance, &app);
     if (!window) {
@@ -793,10 +848,24 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     UpdateWindow(window);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-        if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
-            (message.hwnd == GetDlgItem(window, PeerEdit) || message.hwnd == GetDlgItem(window, PortEdit))) {
-            SendMessageW(window, WM_COMMAND, AddPeer, 0);
-            continue;
+        if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
+            if (message.hwnd == GetDlgItem(window, PeerEdit) || message.hwnd == GetDlgItem(window, PortEdit)) {
+                SendMessageW(window, WM_COMMAND, AddPeer, 0);
+                continue;
+            }
+            if (message.hwnd == GetDlgItem(window, ArgumentsEdit) || message.hwnd == GetDlgItem(window, GameList)) {
+                SendMessageW(window, WM_COMMAND, Launch, 0);
+                continue;
+            }
+            if (GetParent(message.hwnd) == window) {
+                const int ctrl_id = GetDlgCtrlID(message.hwnd);
+                if (ctrl_id >= LibraryTab && ctrl_id < ControlEnd &&
+                    (GetWindowLongW(message.hwnd, GWL_STYLE) & BS_OWNERDRAW) != 0 &&
+                    IsWindowEnabled(message.hwnd)) {
+                    SendMessageW(window, WM_COMMAND, static_cast<WPARAM>(ctrl_id), reinterpret_cast<LPARAM>(message.hwnd));
+                    continue;
+                }
+            }
         }
         if (!IsDialogMessageW(window, &message)) {
             TranslateMessage(&message);

@@ -121,9 +121,11 @@ void Steam_Overlay_Stats::render_stats(int current_language)
         settings->overlay_appearance.stats_text_a
     ));
 
+    const int safe_lang = (current_language >= 0 && current_language < TRANSLATION_NUMBER_OF_LANGUAGES)
+        ? current_language : 0;
     std::stringstream stats_txt_buff{};
     if (show_fps) {
-        stats_txt_buff << translationFpsDisplay[current_language]
+        stats_txt_buff << translationFpsDisplay[safe_lang]
                        << std::left << std::setw(2)
                        << active_fps
                        << std::right << std::setw(0);
@@ -132,18 +134,18 @@ void Steam_Overlay_Stats::render_stats(int current_language)
         if (stats_txt_buff.tellp() > 0) {
             stats_txt_buff << " | ";
         }
-        stats_txt_buff << translationFrametimeDisplay[current_language]
+        stats_txt_buff << translationFrametimeDisplay[safe_lang]
                        << std::left << std::setw(4) << std::fixed << std::setprecision(1)
                        << active_frametime_ms
                        << std::defaultfloat << std::right << std::setw(0)
-                       << translationFrametimeUnitDisplay[current_language];
+                       << translationFrametimeUnitDisplay[safe_lang];
     }
     if (show_playtime) {
         if (stats_txt_buff.tellp() > 0) {
             stats_txt_buff << " | ";
         }
         const auto org_fill = stats_txt_buff.fill();
-        stats_txt_buff << translationPlaytimeDisplay[current_language]
+        stats_txt_buff << translationPlaytimeDisplay[safe_lang]
                        << std::setw(2) << std::setfill('0')
                        << active_playtime_hr << ':'
                        << std::setw(2) << std::setfill('0')

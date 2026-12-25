@@ -6,6 +6,10 @@ EXPORTS
     XTaskQueueCloseHandle
     XTaskQueueDispatch
     XTaskQueueSubmitCallback
+    XAsyncGetStatus
+    XAsyncGetResultSize
+    XAsyncComplete
+    XAsyncRun
     XUserAddAsync
     XUserAddResult
     XUserCloseHandle
@@ -13,6 +17,8 @@ EXPORTS
     XUserGetGamertag
     XUserGetState
     XGameSaveInitializeProvider
+    XGameSaveInitializeProviderAsync
+    XGameSaveInitializeProviderResult
     XGameSaveCloseProvider
     XStoreCreateContext
     XStoreCloseContextHandle

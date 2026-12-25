@@ -95,6 +95,7 @@ struct TCP_Socket {
 struct Connection {
     struct TCP_Socket tcp_socket_outgoing{}, tcp_socket_incoming{};
     bool connected = false;
+    bool discovered_via_broadcast = false;
     IP_PORT announce_endpoint{};
     IP_PORT udp_ip_port{};
     bool udp_pinged = false;
@@ -169,7 +170,7 @@ class Networking
     struct Connection *find_connection(CSteamID id, uint32 appid = 0);
     struct Connection *new_connection(CSteamID id, uint32 appid);
 
-    bool handle_announce(Common_Message *msg, IP_PORT ip_port);
+    bool handle_announce(Common_Message *msg, IP_PORT ip_port, bool from_broadcast = false);
     bool handle_low_level_udp(Common_Message *msg, IP_PORT ip_port);
     bool handle_tcp(Common_Message *msg, struct TCP_Socket &socket);
     int receive_discovery_packet(IP_PORT &ip_port, char *data, unsigned long capacity, bool &broadcast);
