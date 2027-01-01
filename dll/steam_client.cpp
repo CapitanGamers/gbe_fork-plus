@@ -80,6 +80,9 @@ Steam_Client::Steam_Client()
         std::chrono::duration_cast<std::chrono::milliseconds>(max_stall_ms)
     );
     network = new Networking(settings_server->get_local_steam_id(), appid, settings_server->get_port(), &(settings_server->custom_broadcasts), settings_server->disable_networking);
+    if (settings_client->disable_overlay && get_env_variable("STEAMEM_AUTOMATIC_DISCOVERY").empty()) {
+        network->set_automatic_discovery(true);
+    }
 
     run_every_runcb = new RunEveryRunCB();
 

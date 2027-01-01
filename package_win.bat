@@ -86,7 +86,7 @@ for %%A in ("%ACHIVE_DIR%") do (
 
 set "ACHIVE_FILE="
 for %%A in ("%ACHIVE_DIR%") do (
-  set "ACHIVE_FILE=%%~dpAemu-win-%%~nxA.7z"
+  set "ACHIVE_FILE=%%~dpAAnyEm-win-%%~nxA.7z"
 )
 
 if exist "%ACHIVE_FILE%" (
@@ -95,6 +95,16 @@ if exist "%ACHIVE_FILE%" (
 
 call "%PKG_EXE%" a "%ACHIVE_FILE%" "%TARGET_DIR%" -t7z -xr^^!*.lib -xr^^!*.exp -slp -ssw -mx -myx -mmemuse=p%PKG_EXE_MEM_PERCENT% -ms=on -mqs=off -mf=on -mhc+ -mhe- -m0=LZMA2:d=%PKG_EXE_DICT_SIZE_MB%m -mmt=%MAX_THREADS% -mmtf+ -mtm- -mtc- -mta- -mtr+ || (
   goto :end_script_with_err
+)
+
+if %BUILD_DEBUG% equ 0 (
+  if exist "%TARGET_DIR%\experimental\x64\steam_api64.dll" (
+    for %%A in ("%ACHIVE_DIR%") do (
+      powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\package_bundle_win.ps1" -ReleaseDir "%TARGET_DIR%" -OutputZip "%ROOT%\build\AnyEm_Release.zip" -ExtraCopyZip "%%~dpAAnyEm-Steam-Epic-release.zip" || (
+        goto :end_script_with_err
+      )
+    )
+  )
 )
 
 goto :end_script

@@ -306,7 +306,7 @@ class Steam_Overlay
     ImFontGlyphRangesBuilder font_builder{};
     ImVector<ImWchar> ranges{};
 
-    std::recursive_mutex overlay_mutex{};
+    std::recursive_timed_mutex overlay_mutex{};
     std::mutex overlay_lifecycle_mutex{};
     std::atomic<bool> setup_overlay_called = false;
 

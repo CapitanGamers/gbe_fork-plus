@@ -151,11 +151,25 @@ end
 local deps_dir = _OPTIONS["deps-dir"]
 local build_dir = _OPTIONS["build-dir"]
 
+-- Workaround for https://github.com/actions/runner-images/issues/14071
+-- (Windows ARM Github runners reports amd64 instead of arm64 when using
+--  os.hostarch(), but PROCESSOR_IDENTIFIER still emulates a proper ARM CPU)
+-- Always returns an uppercase architecture
+local function get_host_arch()
+    if os.host() == "windows" then
+        local ident = os.getenv("PROCESSOR_IDENTIFIER")
+        if ident and ident:upper():find("^ARM") then
+            return "ARM64"
+        end
+    end
+    return os.hostarch():upper()
+end
+
 local function genproto()
     local deps_install_prefix = ''
-    local harch = os.hostarch()
+    local harch = get_host_arch()
     print(harch)
-    if harch == "x86_64" then
+    if harch == "X86_64" or harch == "AMD64" then
         deps_install_prefix = 'install64'
     elseif harch == "ARM64" or harch == "AARCH64" then
         deps_install_prefix = 'installarm'
@@ -794,7 +808,7 @@ end
 
 
 
-workspace "gbe"
+workspace "AnyEm"
     location("build/project/%{_ACTION}/" .. os_iden)
 
 
@@ -1435,18 +1449,74 @@ local function steamem_launcher_project(name, output_folder, executable_name)
     location "%{wks.location}/%{prj.name}"
     targetdir(path.join(build_dir, os_iden, _ACTION, "%{cfg.buildcfg}", output_folder))
     targetname(executable_name .. "_%{cfg.platform}")
-    files { "tools/steamem_launcher/win/**", "helpers/common_helpers/peer_endpoints.hpp" }
+    files { "tools/steamem_launcher/win/*.cpp", "tools/steamem_launcher/win/*.h", "helpers/common_helpers/peer_endpoints.hpp" }
     includedirs { "helpers" }
     defines { "NOMINMAX", "WIN32_LEAN_AND_MEAN" }
-    links { "user32", "gdi32", "shell32", "ole32", "dwmapi", "uuid" }
+    links { "user32", "gdi32", "shell32", "ole32", "dwmapi", "uuid", "iphlpapi", "ws2_32" }
     filter { "action:gmake*" }
         linkoptions { "-municode" }
     filter {}
 end
 
-steamem_launcher_project("steamem_launcher", "tools/steamem_launcher", "SteamEM")
+steamem_launcher_project("steamem_launcher", "tools/steamem_launcher", "AnyEm")
 steamem_launcher_project("epic_lan_launcher", "epic", "EpicLAN")
     defines { "STEAMEM_EPIC_LAN" }
+    files { "tools/steamem_launcher/win/epic_lan.rc" }
+
+project "xbox_gdk_runtime"
+    kind "SharedLib"
+    location "%{wks.location}/%{prj.name}"
+    targetdir(path.join(build_dir, os_iden, _ACTION, "%{cfg.buildcfg}/xbox_gdk/%{cfg.platform}"))
+    targetname "XGameRuntime"
+    files { "xbox_gdk/XGameRuntime.cpp", "xbox_gdk/XGameRuntime.def" }
+    defines { "NOMINMAX", "WIN32_LEAN_AND_MEAN" }
+
+project "eos_sdk_emu"
+    kind "SharedLib"
+    location "%{wks.location}/%{prj.name}"
+    targetdir(path.join(build_dir, os_iden, _ACTION, "%{cfg.buildcfg}/epic/%{cfg.platform}"))
+    filter { "platforms:x86" }
+        targetname "EOSSDK-Win32-Shipping"
+    filter { "platforms:x64 or ARM64" }
+        targetname "EOSSDK-Win64-Shipping"
+    filter {}
+    includedirs {
+        "eos_emu/src",
+        "eos_emu/include/eos",
+        "eos_emu/third_party/monocypher",
+    }
+    files {
+        "eos_emu/third_party/monocypher/monocypher.c",
+        "eos_emu/src/common/*.cpp",
+        "eos_emu/src/core/*.cpp",
+        "eos_emu/src/interfaces/*.cpp",
+        "eos_emu/src/flat/*.cpp",
+        "eos_emu/src/net/wire.cpp",
+        "eos_emu/src/net/secure_channel.cpp",
+        "eos_emu/src/net/peer_channel.cpp",
+        "eos_emu/src/net/message_router.cpp",
+        "eos_emu/src/net/steamem_relay.cpp",
+        "eos_emu/src/platform/*_win32.cpp",
+    }
+    defines { "EOS_BUILDING_SDK=1", "EOSR_BUILD_ID=\"anyem-eos-0.2\"", "_WIN32_WINNT=0x0600", "NOMINMAX", "WIN32_LEAN_AND_MEAN" }
+    links { "ws2_32", "iphlpapi", "bcrypt" }
+
+project "pros_sdk_emu"
+    removeplatforms { "x86", "ARM64" }
+    kind "SharedLib"
+    location "%{wks.location}/%{prj.name}"
+    targetdir(path.join(build_dir, os_iden, _ACTION, "%{cfg.buildcfg}/epic/%{cfg.platform}"))
+    targetname "pros.sdk.x64"
+    includedirs {
+        "pros_emu/src",
+    }
+    files {
+        "pros_emu/src/*.h",
+        "pros_emu/src/*.cpp",
+        "pros_emu/src/pros_exports.def",
+    }
+    defines { "_CRT_SECURE_NO_WARNINGS", "_WINSOCK_DEPRECATED_NO_WARNINGS", "_WIN32_WINNT=0x0600", "NOMINMAX", "WIN32_LEAN_AND_MEAN" }
+    links { "ws2_32", "iphlpapi", "shell32", "winhttp" }
 
 -- Project steamclient_experimental_stub
 ---------

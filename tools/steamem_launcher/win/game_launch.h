@@ -1,5 +1,12 @@
 #pragma once
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
 #include <windows.h>
 
 #include <filesystem>
@@ -26,6 +33,7 @@ struct GameInfo {
     std::wstring architecture;
     std::wstring detected_apis;
     std::wstring overlay_setting;
+    bool runtime_ready = false;
 };
 
 std::vector<std::filesystem::path> find_executables(const std::filesystem::path &folder);
@@ -35,5 +43,9 @@ std::wstring with_server_endpoint(std::wstring options, std::wstring_view endpoi
 LaunchResult launch_game(const std::filesystem::path &exe, const std::wstring &arguments);
 std::wstring describe_error(DWORD error);
 bool has_visible_window(DWORD process_id);
+
+std::wstring get_local_player_name();
+bool save_local_player_name(std::wstring_view name);
+std::vector<std::wstring> query_local_lan_vpn_ipv4();
 
 } // namespace steamem_launcher

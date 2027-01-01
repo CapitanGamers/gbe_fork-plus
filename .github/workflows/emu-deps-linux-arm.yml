@@ -1,4 +1,4 @@
-name: "Emu third-party dependencies (Linux)"
+name: "AnyEm third-party dependencies (Linux) (ARM)"
 
 on:
   workflow_call:

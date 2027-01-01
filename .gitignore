@@ -1,16 +1,22 @@
 # Build output and locally provisioned dependencies
 /build/
+build-*/
 /out/
 /dist/
 /release/
 /releases/
 /artifacts/
 /packages/
-/build_gbe.ps1
 /proto_gen/
 /third-party/
+eos_emu/build*/
+pros_emu/build*/
 CMakeFiles/
 CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Testing/
 *.o
 *.obj
 *.pdb
@@ -29,26 +35,33 @@ CMakeCache.txt
 *.msi
 *.msix
 *.appx
+*.tlog
+*.lastbuildstate
 
 # Upstream build inputs and release examples
 !/resources/win/file_dos_stub/file_dos_stub_x32.exe
 !/resources/win/file_dos_stub/file_dos_stub_x64.exe
 !/post_build/win/ColdClientLoader.EXAMPLE/extra_dlls.EXAMPLE/**/*.dll
 
-# IDEs, Python environments, and OS metadata
+# IDEs, editors, Python environments, and OS metadata
 .vs/
 .vscode/
 .idea/
+.clangd/
+.clangd
 *.user
 *.suo
+*.sln.docstates
 .venv/
+venv/
 __pycache__/
+.pytest_cache/
 *.py[cod]
 Thumbs.db
 Desktop.ini
 .DS_Store
 
-# Local configuration, profiles, and credentials
+# Local configuration, runtime state, profiles, and credentials
 /.local/
 /local/
 /personal/
@@ -67,36 +80,56 @@ Desktop.ini
 steam_settings/
 GSE Saves/
 /saves/
+.eosr-alpha/
+eosr-test-profiles/
+account_name.txt
 custom_broadcasts.txt
+eos_peers.txt
 epic_lan_endpoints.txt
+modio.ini
+authentication.json
 steam_appid.txt
+steam_interfaces.txt
 
-# Logs, crash dumps, and packet captures
+# Logs, traces, crash dumps, and packet captures
 *.log
 *.dmp
 *.mdmp
 *.pcap
 *.pcapng
+*.trace.jsonl
+trace.jsonl
+runtime.json
 /captures/
-/build_log_*.txt
+build_log*.txt
 
-# Local backups, folder exports, and obsolete integration notes
+# Archives, local backups, reverse-engineering scratch, and temporary audit dumps
 /backup/
 /backups/
-/*.zip
-/*.rar
-/*.7z
-/*.tar
-/*.tar.gz
-/*.tgz
+*.zip
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz
 *.bak
+*.orig
+*.tmp
+*.temp
+*.prev_bak*
+*.onlinefix_bak*
+*.gpr
+*.rep
+/build_gbe.ps1
 /FolderScanner.ps1
-/Folder_Contents_Rep2ort.txt
-/Folder_Cont2ents_Report.txt
+/*audit*.txt
+/*Audit*.txt
+/*Report*.txt
+/*Rep*ort*.txt
 /dll/dll.txt
 /overlay_experimental/Overlay.txt
 /overlay_experimental/ov2.txt
-/PROJECT_AUDIT.fa.md
+/PROJECT_AUDIT*.md
 /INTEGRATION_GUIDE.md
 
 # Tool environments and generated data

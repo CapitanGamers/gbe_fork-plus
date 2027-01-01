@@ -42,7 +42,7 @@ fi
 
 archive_dir="$script_dir/$out_dir/$1"
 [[ -d "$archive_dir" ]] && rm -r -f "$archive_dir"
-archive_file="$(dirname "$archive_dir")/emu-linux-$(basename "$archive_dir").tar.bz2"
+archive_file="$(dirname "$archive_dir")/AnyEm-linux-$(basename "$archive_dir").tar.bz2"
 
 mkdir -p "$(dirname "$archive_dir")"
 tar -C "$(dirname "$target_src_dir")" -c -j -vf "$archive_file" "$(basename "$target_src_dir")"

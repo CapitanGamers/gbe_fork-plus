@@ -822,6 +822,53 @@ struct SteamEMOverlayFrameScope {
                 'if (overlay_frame_depth == 0 && inst->_DeviceReleasing == 0 && result <= inst->_HookDeviceRefCount)')
             assert(io.writefile(dx11_path, source), 'failed to patch ' .. dx11_path)
         end
+
+        local winhook_path = path.join(overlay_dir, 'src', 'Windows', 'WindowsHook.cpp')
+        local wh_file = assert(io.open(winhook_path, 'rb'))
+        local wh_source = wh_file:read('*a'):gsub('\r\n', '\n')
+        wh_file:close()
+
+        if not wh_source:find('SteamEMRealCursorSync', 1, true) then
+            local function replace_wh_code(old, new)
+                local first, last = wh_source:find(old, 1, true)
+                if not first then error('unexpected WindowsHook overlay source: ' .. winhook_path) end
+                wh_source = wh_source:sub(1, first - 1) .. new .. wh_source:sub(last + 1)
+            end
+
+            -- Feed the unhooked real cursor position to ImGui after ImGui_ImplWin32_NewFrame()
+            -- so _MyGetCursorPos's frozen _SavedCursorPos never snaps ImGui hover/cursor back.
+            replace_wh_code(
+                '    if (!_OverlayInputsHidden)\n    {\n        ImGui_ImplWin32_NewFrame();\n    }',
+                [=[    if (!_OverlayInputsHidden)
+    {
+        ImGui_ImplWin32_NewFrame();
+        // SteamEMRealCursorSync: prevent detoured GetCursorPos (_SavedCursorPos) from snapping ImGui cursor back
+        if (_GameHwnd != nullptr && ::GetForegroundWindow() == _GameHwnd && _GetCursorPos != nullptr)
+        {
+            POINT real_pos{};
+            if (_GetCursorPos(&real_pos) && ::ScreenToClient(_GameHwnd, &real_pos))
+            {
+                ImGui::GetIO().AddMousePosEvent((float)real_pos.x, (float)real_pos.y);
+            }
+        }
+    }]=])
+
+            -- Swallow WM_SETCURSOR while app inputs are hidden so the game's WndProc never flashes
+            -- the OS hardware cursor on top of ImGui's software cursor.
+            replace_wh_code(
+                '        case WM_MOUSEACTIVATE: case WM_MOUSEHOVER: case WM_MOUSELEAVE:',
+                '        case WM_MOUSEACTIVATE: case WM_MOUSEHOVER: case WM_MOUSELEAVE:\n        case WM_SETCURSOR:')
+            replace_wh_code(
+                '        if (hide_app_inputs && IgnoreMsg(uMsg))\n            return true;',
+                [=[        if (hide_app_inputs && IgnoreMsg(uMsg))
+        {
+            if (uMsg == WM_SETCURSOR && ImGui::GetIO().MouseDrawCursor)
+                ::SetCursor(nullptr);
+            return true;
+        }]=])
+
+            assert(io.writefile(winhook_path, wh_source), 'failed to patch ' .. winhook_path)
+        end
     end
 
     -- fixes 32-bit compilation of DX12
@@ -857,8 +904,8 @@ struct SteamEMOverlayFrameScope {
     local function build_ingame_overlay(arch)
         cmake_build('ingame_overlay', arch, ingame_overlay_common_defs, nil, ingame_overlay_fixes)
         if windows_overlay then
-            local stamp = path.join(overlay_dir, 'install' .. arch, 'steamem-dx11-lifetime.txt')
-            assert(io.writefile(stamp, '1\n'), 'failed to write ' .. stamp)
+            local stamp = path.join(overlay_dir, 'install' .. arch, 'steamem-dx11-lifetime-v2.txt')
+            assert(io.writefile(stamp, '2\n'), 'failed to write ' .. stamp)
         end
     end
 

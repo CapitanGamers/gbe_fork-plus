@@ -1,4 +1,4 @@
-name: "Build emu (Windows)"
+name: "Build AnyEm (Windows vs22)"
 
 on:
   workflow_call:
@@ -11,7 +11,7 @@ permissions:
 
 env:
   PREMAKE_ACTION: "vs2022"
-  DEPS_CACHE_KEY: "emu-deps-win-dx11-v1"
+  DEPS_CACHE_KEY: "emu-deps-win-dx11-v2"
   DEPS_CACHE_DIR: "build/deps/win"
 
   THIRD_PARTY_BASE_DIR: "third-party"
@@ -52,6 +52,7 @@ jobs:
             "tool_lobby_connect",
             "steamem_launcher",
             "epic_lan_launcher",
+            "xbox_gdk_runtime",
             "tool_generate_interfaces",
           ]
         arch: ["x64", "Win32"]
@@ -112,13 +113,13 @@ jobs:
         shell: "cmd"
         working-directory: "${{ github.workspace }}/build/project/vs2022/win"
         run: |
-          msbuild /nologo /target:${{ matrix.prj }} /m:1 -p:CL_MPCount=${{ env.MAX_PARALLEL_JOBS }} /v:n /p:Configuration=${{ matrix.cfg }},Platform=${{ matrix.arch }} gbe.sln
+          msbuild /nologo /target:${{ matrix.prj }} /m:1 -p:CL_MPCount=${{ env.MAX_PARALLEL_JOBS }} /v:n /p:Configuration=${{ matrix.cfg }},Platform=${{ matrix.arch }} AnyEm.sln
 
       # upload artifact/package to github Actions
       - name: "Upload target package"
         uses: actions/upload-artifact@v7
         with:
-          name: "emu-win-vs22-${{ matrix.prj }}-${{ matrix.cfg }}-${{ matrix.arch }}-${{ github.sha }}"
+          name: "AnyEm-win-vs22-${{ matrix.prj }}-${{ matrix.cfg }}-${{ matrix.arch }}-${{ github.sha }}"
           path: "build/win"
           if-no-files-found: "error"
           compression-level: 9

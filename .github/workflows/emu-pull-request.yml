@@ -1,4 +1,4 @@
-name: "Emu PR"
+name: "AnyEm PR"
 
 on:
   pull_request:
